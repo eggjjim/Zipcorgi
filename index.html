@@ -101,6 +101,36 @@
       background: #F4F4F0;
     }
     .leaflet-tile-pane { filter: saturate(0.82) contrast(0.96) brightness(1.03); }
+    .station-dot-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -11px);
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+    .station-dot-wrap:hover {
+      transform: translate(-50%, -11px) scale(1.18);
+      z-index: 2500 !important;
+    }
+    .station-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.42), 0 0 0 3px rgba(255, 255, 255, 0.55);
+    }
+    .station-dot-label {
+      margin-top: 2px;
+      background: rgba(15, 23, 42, 0.86);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+    }
     .station-marker {
       background: #D31145;
       color: #FFFFFF;
@@ -196,7 +226,7 @@
             <div class="flex flex-wrap items-center gap-1.5 mb-1">
               <span id="hdrLineBadge" class="bg-[#D31145] text-white text-[11px] font-black px-2.5 py-0.5 rounded-full">v3.1 최근 3개년 (2024~2026) 실거래 허브</span>
               <span class="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">● 카카오 GPS · K-APT v5 · 소규모·주상복합 포함</span>
-              <span class="text-[11px] font-semibold text-slate-400">갱신: 2026.12.14 11:28 KST</span>
+              <span class="text-[11px] font-semibold text-slate-400">갱신: 2026.12.14 12:58 KST</span>
             </div>
             <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">
               <span id="hdrLineTitle">신분당선 (광교 ~ 신사)</span> <span id="hdrAccent" class="text-[#D31145]">집코기 실거래가 허브</span>
@@ -474,7 +504,7 @@
     let currentSort = 'maxPrice';
     let currentMarkerList = [];
     let selectedKapt = null;
-    let selectedTypeKey = 'ALL';
+    let selectedTypeKeys = new Set();
     let selectedYearRange = 'ALL'; // 'ALL' | '2026' | '2025' | '2024'
     let priceChart = null;
     let currentMainTab = 'map';
@@ -514,7 +544,7 @@
       stMap = Object.fromEntries(STATIONS.map(s => [s.id, s]));
       activeStationTab = 'all';
       selectedKapt = null;
-      selectedTypeKey = 'ALL';
+      selectedTypeKeys = new Set();
       selectedYearRange = 'ALL';
       const searchEl = document.getElementById('mapSearch');
       if (searchEl) searchEl.value = '';
@@ -695,19 +725,33 @@
     function drawStationsAndRadius() {
       radiusLayer.clearLayers();
       stationLayer.clearLayers();
-      const targetStations = activeStationTab === 'all' ? STATIONS : STATIONS.filter(s => s.id === activeStationTab);
-      targetStations.forEach(s => {
+      STATIONS.forEach(s => {
         const cnt = COMPLEXES.filter(c => c.stationId === s.id && c.distM <= currentRadiusM && matchesKind(c)).length;
-        L.circle([s.lat, s.lon], {
-          radius: currentRadiusM, color: s.color, weight: 1.8, dashArray: '5, 6', fillColor: s.color, fillOpacity: 0.06
-        }).addTo(radiusLayer);
+        const isActive = (activeStationTab === 'all' || activeStationTab === s.id);
+        if (isActive) {
+          L.circle([s.lat, s.lon], {
+            radius: currentRadiusM, color: s.color, weight: 1.8, dashArray: '5, 6', fillColor: s.color, fillOpacity: 0.06
+          }).addTo(radiusLayer);
 
-        const icon = L.divIcon({
-          className: '',
-          html: `<div class="station-marker" style="background:${s.color};">${s.code} ${s.name} (${cnt})</div>`,
-          iconSize: [0, 0]
-        });
-        L.marker([s.lat, s.lon], { icon, zIndexOffset: 2000 }).addTo(stationLayer).on('click', () => selectStationTab(s.id));
+          const icon = L.divIcon({
+            className: '',
+            html: `<div class="station-marker" style="background:${s.color};">${s.code} ${s.name} (${cnt})</div>`,
+            iconSize: [0, 0]
+          });
+          L.marker([s.lat, s.lon], { icon, zIndexOffset: 2200 }).addTo(stationLayer).on('click', () => selectStationTab(s.id));
+        } else {
+          const icon = L.divIcon({
+            className: '',
+            html: `<div class="station-dot-wrap" title="클릭하여 ${s.name} 주변 아파트 시세 보기">
+                     <div class="station-dot" style="background:${s.color};"></div>
+                     <div class="station-dot-label">${s.name} (${cnt})</div>
+                   </div>`,
+            iconSize: [0, 0]
+          });
+          const m = L.marker([s.lat, s.lon], { icon, zIndexOffset: 2100 }).addTo(stationLayer);
+          m.bindTooltip(`<b>${s.code} ${s.name}</b> · 클릭하여 주변 ${cnt}개 단지 시세 보기`, { direction: 'top', offset: [0, -14] });
+          m.on('click', () => selectStationTab(s.id));
+        }
       });
     }
 
@@ -833,41 +877,43 @@
 
     function selectComplex(kaptCode, keepState) {
       selectedKapt = kaptCode;
+      const c = COMPLEXES.find(x => x.kaptCode === kaptCode);
+      if (!c) return;
+      const types = c.areaTypes || [];
+
       if (!keepState) {
-        selectedTypeKey = 'ALL';
+        selectedTypeKeys = new Set(types.map(t => t.ak));
         selectedYearRange = 'ALL';
       }
       renderMarkers(currentMarkerList);
       const panel = document.getElementById('detailPanel');
-      panel.scrollTop = 0;
+      const prevScroll = keepState ? panel.scrollTop : 0;
 
-      const c = COMPLEXES.find(x => x.kaptCode === kaptCode);
-      if (!c) return;
       const st = stMap[c.stationId];
-      if (map) {
+      if (map && !keepState) {
         const targetZoom = Math.max(map.getZoom(), 15);
         map.flyTo([c.lat, c.lon], targetZoom, { duration: 0.45 });
       }
 
       const allTrades = unpackComplexTrades(c);
       const yearTrades = selectedYearRange === 'ALL' ? allTrades : allTrades.filter(t => t.d.startsWith(selectedYearRange + '.'));
-      const types = c.areaTypes || [];
+      const allSelected = types.length > 0 && selectedTypeKeys.size === types.length;
 
-      let typeBtnsHtml = `<button onclick="filterComplexType('ALL')" class="type-chip ${selectedTypeKey === 'ALL' ? 'active' : ''} px-2.5 py-1 rounded-full text-[11px] font-extrabold" style="${selectedTypeKey === 'ALL' ? 'background:#0F172A;' : ''}">전체 타입 (${types.length}종)</button>`;
+      let typeBtnsHtml = `<button onclick="selectAllTypes()" class="type-chip ${allSelected ? 'active' : ''} px-2.5 py-1 rounded-full text-[11px] font-extrabold" style="${allSelected ? 'background:#0F172A;' : ''}">${allSelected ? '✓ ' : ''}전체 (${types.length}종)</button>`;
       types.forEach((t, idx) => {
         const col = TYPE_PALETTE[idx % TYPE_PALETTE.length];
-        const isAct = selectedTypeKey === t.ak;
+        const isAct = selectedTypeKeys.has(t.ak);
         const hhBadge = t.hh && t.hh !== '-' && t.hh !== '비의무' ? ` · ${t.hh}` : '';
-        typeBtnsHtml += `<button onclick="filterComplexType('${t.ak}')" class="type-chip ${isAct ? 'active' : ''} px-2.5 py-1 rounded-full text-[11px] font-extrabold" style="${isAct ? 'background:' + col + ';' : ''}">전용 ${t.ak}㎡ <span class="opacity-80">(${t.py}평${hhBadge})</span></button>`;
+        typeBtnsHtml += `<button onclick="onTypeClick(event, '${t.ak}')" class="type-chip ${isAct ? 'active' : ''} px-2.5 py-1 rounded-full text-[11px] font-extrabold" style="${isAct ? 'background:' + col + ';' : ''}">${isAct ? '✓ ' : ''}전용 ${t.ak}㎡ <span class="opacity-85">(${t.py}평${hhBadge})</span></button>`;
       });
 
       const yrBtn = (key, label) => `<button onclick="filterYearRange('${key}')" class="px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold ${selectedYearRange === key ? 'bg-[#D31145] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${label}</button>`;
 
       const typeSummaryRows = types.map((t, idx) => {
         const col = TYPE_PALETTE[idx % TYPE_PALETTE.length];
-        const isAct = selectedTypeKey === t.ak;
+        const isAct = selectedTypeKeys.has(t.ak);
         return `
-          <tr onclick="filterComplexType('${t.ak}')" class="cursor-pointer transition ${isAct ? 'bg-rose-50/70' : 'hover:bg-slate-50'}">
+          <tr onclick="onTypeClick(event, '${t.ak}')" class="cursor-pointer transition ${isAct ? 'bg-rose-50/60' : 'hover:bg-slate-50 opacity-55'}">
             <td class="py-2 px-2 font-extrabold text-slate-900 whitespace-nowrap">
               <span class="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style="background:${col};"></span>${t.ak}㎡ <span class="text-[10px] font-bold text-slate-400">(${t.py}평)</span>
             </td>
@@ -883,7 +929,7 @@
         `;
       }).join('');
 
-      const filteredTrades = selectedTypeKey === 'ALL' ? yearTrades : yearTrades.filter(x => x.a === selectedTypeKey);
+      const filteredTrades = yearTrades.filter(x => selectedTypeKeys.has(x.a));
       const tradeRows = filteredTrades.map(t => `
         <tr class="hover:bg-slate-50">
           <td class="py-1.5 px-2 text-slate-500 font-semibold whitespace-nowrap">${t.d}</td>
@@ -961,6 +1007,7 @@
                   ${yrBtn('2024', '24년')}
                 </div>
               </div>
+              <div class="text-[10px] font-semibold text-slate-400 mb-1.5">일반 클릭: 해당 평형만 보기 · <strong class="text-slate-600">Ctrl(⌘)+클릭</strong>: 여러 평형 다중 선택/해제</div>
               <div class="flex flex-wrap gap-1 mb-2.5">${typeBtnsHtml}</div>
               <div class="bg-[#FAF9F6] border border-slate-200 rounded-xl p-2.5" style="height:220px;">
                 <canvas id="typePriceChart"></canvas>
@@ -987,7 +1034,7 @@
 
             <div>
               <div class="flex items-center justify-between mb-1.5">
-                <span class="text-xs font-black text-slate-800">실거래 내역 표 (${selectedYearRange === 'ALL' ? '24~26년' : selectedYearRange + '년'} · ${selectedTypeKey === 'ALL' ? '전체' : '전용 ' + selectedTypeKey + '㎡'} · ${filteredTrades.length}건)</span>
+                <span class="text-xs font-black text-slate-800">실거래 내역 표 (${selectedYearRange === 'ALL' ? '24~26년' : selectedYearRange + '년'} · ${allSelected ? '전체' : (selectedTypeKeys.size === 1 ? '전용 ' + [...selectedTypeKeys][0] + '㎡' : selectedTypeKeys.size + '개 타입')} · ${filteredTrades.length}건)</span>
                 <a href="https://rt.molit.go.kr/" target="_blank" class="text-[10px] font-bold text-slate-400 underline">국토부 원본 ↗</a>
               </div>
               <div class="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
@@ -1015,10 +1062,34 @@
       `;
 
       if (types.length > 0) renderTypeChart(c, yearTrades);
+      panel.scrollTop = prevScroll;
     }
 
-    function filterComplexType(typeKey) {
-      selectedTypeKey = typeKey;
+    function selectAllTypes() {
+      const c = COMPLEXES.find(x => x.kaptCode === selectedKapt);
+      if (!c) return;
+      selectedTypeKeys = new Set((c.areaTypes || []).map(t => t.ak));
+      selectComplex(selectedKapt, true);
+    }
+
+    function onTypeClick(ev, typeKey) {
+      const c = COMPLEXES.find(x => x.kaptCode === selectedKapt);
+      if (!c) return;
+      const allKeys = (c.areaTypes || []).map(t => t.ak);
+      const isMulti = !!(ev && (ev.ctrlKey || ev.metaKey));
+      if (isMulti) {
+        if (selectedTypeKeys.has(typeKey)) {
+          if (selectedTypeKeys.size > 1) {
+            selectedTypeKeys.delete(typeKey);
+          } else {
+            selectedTypeKeys = new Set(allKeys);
+          }
+        } else {
+          selectedTypeKeys.add(typeKey);
+        }
+      } else {
+        selectedTypeKeys = new Set([typeKey]);
+      }
       selectComplex(selectedKapt, true);
     }
 
@@ -1040,7 +1111,7 @@
       if (!ctx) return;
 
       const types = c.areaTypes || [];
-      const activeTypes = selectedTypeKey === 'ALL' ? types : types.filter(t => t.ak === selectedTypeKey);
+      const activeTypes = types.filter(t => selectedTypeKeys.has(t.ak));
       const multiYear = (selectedYearRange === 'ALL');
 
       const datasets = activeTypes.map(t => {
